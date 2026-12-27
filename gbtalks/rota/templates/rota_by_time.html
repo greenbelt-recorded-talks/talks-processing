@@ -31,7 +31,13 @@
 <tr class="{% if talk["is_priority"] %} priority_talk {% endif %} {% if talk["recorded_by"] is not none %} is_recorded {% endif %}">
 	<td></td>
         <td></td>
-        <td>{{ talk.recorder_name }}</td>
+        <td>
+            {{ talk.recorder_name }}
+            {% if talk.id in shift_positions %}
+            {% set position, total = shift_positions[talk.id] %}
+            <strong class="shift-position">Talk {{ position }} of {{ total }}</strong>
+            {% endif %}
+        </td>
 	<td>{{ talk.id }}</td>
         <td></td>
         <td>{{ talk.day }}</td>
