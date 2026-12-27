@@ -4,6 +4,17 @@ table, th, td {
     padding: 2px;
 }
 
+.shift-position {
+    display: block;
+    width: fit-content;
+    white-space: nowrap;
+    border: 1px solid currentColor;
+    padding: 0 0.15em;
+    font-size: 0.75em;
+    font-weight: bold;
+    line-height: 1.25;
+}
+
   @media print {
     .pagebreak { page-break-after: always; } 
 }

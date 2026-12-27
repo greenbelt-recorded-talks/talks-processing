@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import datetime, timedelta
 
 from flask import current_app as app
@@ -61,6 +62,17 @@ def recorder_is_maxed_out_for_day(recorder, talk, settings_cache=None):
         return False
 
 
+def _fits_shift_window(talk, start, shift_length, *, first_shift):
+    """Use the same cut-offs when assigning talks and printing the rota.
+
+    The first shift uses the actual end of the talk. Later shifts allow an
+    hour for the talk, so the cut-off is for its start instead.
+    """
+    if first_shift:
+        return talk.end_time <= start + timedelta(hours=shift_length)
+    return start <= talk.start_time <= start + timedelta(hours=shift_length - 1)
+
+
 def talk_would_break_shift_pattern(recorder, candidate_talk, settings_cache=None):
     # make sure that if this talk is assigned, we don't violate any of the shift rules
     # - prepare the list of talks that would result if this talk were allocated
@@ -98,12 +110,10 @@ def talk_would_break_shift_pattern(recorder, candidate_talk, settings_cache=None
     talks_on_this_day_if_talk_assigned.append(candidate_talk)
     talks_on_this_day_if_talk_assigned.sort(key=lambda x: x.start_time)
 
-    # The first shift is all talks that end in a period 0-3h after the start of the first talk
+    first_start = talks_on_this_day_if_talk_assigned[0].start_time
     talks_in_first_shift = []
     for talk in talks_on_this_day_if_talk_assigned:
-        if talk.end_time <= talks_on_this_day_if_talk_assigned[
-            0
-        ].start_time + timedelta(hours=shift_length):
+        if _fits_shift_window(talk, first_start, shift_length, first_shift=True):
             talks_in_first_shift.append(talk)
 
     # Build shifts dynamically based on max_shifts_per_day_limit
@@ -129,7 +139,7 @@ def talk_would_break_shift_pattern(recorder, candidate_talk, settings_cache=None
         # Collect talks for this shift
         current_shift = []
         for talk in remaining_talks[:]:  # Copy list to avoid modification during iteration
-            if shift_start_time <= talk.start_time <= shift_start_time + timedelta(hours=shift_length - 1):
+            if _fits_shift_window(talk, shift_start_time, shift_length, first_shift=False):
                 current_shift.append(talk)
                 remaining_talks.remove(talk)
 
@@ -380,19 +390,38 @@ def rota_by_venue():
     return render_template("rota_by_venue.html", talks=talks, times=times, venues=venues, days=days)
 
 
+def _shift_positions(talks, shift_length):
+    """Number the talks in each multi-talk shift, given the rota in time order."""
+    by_recorder_day = defaultdict(list)
+    for talk in talks:
+        if not talk.recorder_name or talk.is_cancelled:
+            continue
+
+        shifts = by_recorder_day[talk.recorder_name, talk.start_time.date()]
+        if not shifts or not _fits_shift_window(
+            talk, shifts[-1][0].start_time, shift_length, first_shift=len(shifts) == 1
+        ):
+            shifts.append([])
+        shifts[-1].append(talk)
+
+    positions = {}
+    for shifts in by_recorder_day.values():
+        for shift in shifts:
+            if len(shift) > 1:
+                for number, talk in enumerate(shift, start=1):
+                    positions[talk.id] = (number, len(shift))
+    return positions
+
+
 @rota_blueprint.route("/rota_by_time", methods=["GET"])
 def rota_by_time():
     """Print the rota by time"""
 
     talks = Talk.query.order_by(Talk.start_time).all()
-    times = {}
-    venues = {}
-
-    for talk in talks:
-        times[talk.start_time] = None
-        venues[talk.venue] = None
-
-    return render_template("rota_by_time.html", talks=talks, times=times, venues=venues)
+    shift_length = RotaSettings.get_value("shift_length", 3)
+    return render_template(
+        "rota_by_time.html", talks=talks, shift_positions=_shift_positions(talks, shift_length)
+    )
 
 
 @rota_blueprint.route("/rota_by_recorder", methods=["GET"])
